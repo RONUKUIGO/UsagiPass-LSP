@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
         root.addView(sw("verbose", "详细日志（记录所有经过的 URL，排障用）", false));
 
         root.addView(body("在 LSPosed 里给它勾上「微信」→ 强制停止并重新打开微信 → 进公众号点「玩家二维码」。\n\n"
-                + "日志：logcat tag = UsagiPass；文件：/storage/emulated/0/Android/data/com.tencent.mm/cache/usagipass.log"));
+                + "日志：logcat tag = UsagiPass；命中记录另存于微信的外部缓存目录 usagipass.log"));
 
         ScrollView sv = new ScrollView(this);
         sv.addView(root);

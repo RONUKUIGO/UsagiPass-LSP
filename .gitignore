@@ -4,7 +4,7 @@ build/
 *.apk
 *.aab
 
-# 本机配置（SDK 路径）
+# local.properties 由 IDE/构建环境生成
 local.properties
 
 # 仓库维护者的内部记录，不入库
