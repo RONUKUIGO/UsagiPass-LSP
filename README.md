@@ -50,11 +50,14 @@ L2 改为从真实 View 实例反查 Class 与 ClassLoader，再就地 hook，�
 需要 JDK 17+ 与 Android SDK（`compileSdk 37`、`build-tools 37.0.0`）。
 
 ```sh
-./build.sh                  # 开发版：带设置页（仅日志开关）与桌面图标
-./build.sh assembleRelease  # 发行版：无设置界面、无桌面入口、无开关
+./build.sh                  # 调试版（debug 签名）
+./build.sh assembleRelease  # 发行版（签名见下）
 ```
 
-也可以用 Android Studio 打开 `lsp/` 目录。仓库不含任何密钥；发行版请自行配置签名
+也可以用 Android Studio 打开 `lsp/` 目录。
+
+**不显示桌面图标**：设置页只在 LSPosed 管理器的模块入口里打开（清单里用
+`android.intent.action.MAIN` + `de.robv.android.xposed.category.MODULE_SETTINGS`，没有 `LAUNCHER` 分类）。仓库不含任何密钥；发行版请自行配置签名
 （`app/build.gradle.kts` 支持从 `USAGI_KEYSTORE` / `USAGI_STORE_PASS` / `USAGI_KEY_ALIAS` / `USAGI_KEY_PASS`
 环境变量读取，未设置则输出未签名包）。
 
@@ -73,7 +76,10 @@ adb logcat -d -s LSPosedFramework | grep UsagiPass
 ```
 
 关键行：`loaded v…`（注入）、`hooks armed: N`（hook 数量）、`REWRITE [...]`（命中改写）、
-`view:` / `client:`（L2 发现的真实类）。发行版日志固定关闭详细模式。
+`view:` / `client:`（L2 发现的真实类）。
+
+设置页里可以打开「详细日志」（默认关）。启用的日志会同时写入：
+`下载/UsagiPassLSP/usagipass-<进程>.log`（无需 root）和微信自身的外部缓存目录。
 
 ## 目录
 

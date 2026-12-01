@@ -36,7 +36,7 @@ public class MainActivity extends Activity {
                 + "功能：把微信里舞萌二维码页 / 微信 OAuth 回调页的 URL 改写为 UsagiPass 前端地址\n"
                 + "不改网络设置：不建 VPN、不设系统代理、不安装证书。"));
 
-        root.addView(sw("verbose", "详细日志（记录所有经过的 URL，排障用）", false));
+        root.addView(sw(ModuleMain.PREF_VERBOSE, "详细日志（记录所有经过的 URL，排障用）", false));
 
         root.addView(body("在 LSPosed 里给它勾上「微信」→ 强制停止并重新打开微信 → 进公众号点「玩家二维码」。\n\n"
                 + "日志（自动导出，无需 root）：下载/UsagiPassLSP/usagipass-<进程>.log\n"

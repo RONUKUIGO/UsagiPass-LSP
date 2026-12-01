@@ -17,8 +17,8 @@ android {
         applicationId = "me.yun.usagipass"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.7.4"
+        versionCode = 12
+        versionName = "0.8.0"
         manifestPlaceholders["appLabel"] = "UsagiPass (LSP)"
     }
 
@@ -38,10 +38,6 @@ android {
     }
 
     buildTypes {
-        getByName("debug") {
-            // 开发版：有设置界面（仅日志开关）、有桌面图标
-            manifestPlaceholders["appLabel"] = "UsagiPass (LSP) DEV"
-        }
         getByName("release") {
             // 发行版：无设置界面、无桌面入口、无开关，全部行为写死
             isMinifyEnabled = false

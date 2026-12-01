@@ -40,11 +40,11 @@ import io.github.libxposed.api.XposedModuleInterface;
 public class ModuleMain extends XposedModule {
 
     public static final String TAG = "UsagiPass";
-    public static final String VERSION = "0.7.4";
+    public static final String VERSION = "0.8.0";
     static final String TARGET_PKG = "com.tencent.mm";
     static final String PREF_NAME = "usagipass";
-    /** 开发版才有设置界面与日志开关；发行版行为写死（改写常开、详细日志常关） */
-    static final boolean DEV = BuildConfig.DEBUG;
+    /** 日志开关来自设置页（LSPosed 模块入口打开）；默认关 */
+    static final String PREF_VERBOSE = "verbose";
 
     /** 微信里所有承载 H5 的 WebView 实现（静态分析 com.tencent.xweb.WebView 的 19 个子类得出） */
     private static final String[] WEBVIEW_CLASSES = {
@@ -143,8 +143,7 @@ public class ModuleMain extends XposedModule {
         installed = true;
         ClassLoader cl = param.getClassLoader();
         log(Log.INFO, TAG, "package ready: " + param.getPackageName()
-                + " dev=" + DEV
-                + " enable=" + prefBool("enable", true) + " verbose=" + prefBool("verbose", false));
+                + " verbose=" + prefBool(PREF_VERBOSE, false));
         installHooks(cl);
     }
 
@@ -174,7 +173,7 @@ public class ModuleMain extends XposedModule {
         n += hookWebViewClientSetter(cl);
         n += hookActivityIntent(cl);
         log(Log.INFO, TAG, "hooks armed: " + n);
-        file("armed=" + n + " dev=" + DEV);
+        file("armed=" + n);
     }
 
     /** 把某个类里所有「名字是 loadUrl 且第 1 个参数是 String」的重载都挂上 */
@@ -771,13 +770,9 @@ public class ModuleMain extends XposedModule {
             return null;
         }
         if (hit != null) {
-            if (prefBool("enable", true)) {
-                log(Log.INFO, TAG, "REWRITE [" + from + "] -> " + hit + "   (from " + brief(url) + ")");
-                file("REWRITE " + from + " " + brief(url) + " -> " + hit);
-                return hit;
-            }
-            log(Log.INFO, TAG, "MATCH-DISABLED [" + from + "] " + brief(url));
-            return null;
+            log(Log.INFO, TAG, "REWRITE [" + from + "] -> " + hit + "   (from " + brief(url) + ")");
+            file("REWRITE " + from + " " + brief(url) + " -> " + hit);
+            return hit;
         }
         if (UsagiRewriter.isTargetHost(url)) {
             file("SKIP [" + from + "] " + brief(url));
@@ -801,7 +796,6 @@ public class ModuleMain extends XposedModule {
     }
 
     private boolean prefBool(String key, boolean def) {
-        if (!DEV) return def;          // 发行版不读偏好，零额外开销
         try {
             if (prefs == null) prefs = getRemotePreferences(PREF_NAME);
             return prefs.getBoolean(key, def);
