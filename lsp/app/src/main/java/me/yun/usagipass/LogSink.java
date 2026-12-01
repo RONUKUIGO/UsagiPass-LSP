@@ -102,7 +102,10 @@ final class LogSink {
                     cr.update(mirrorUri, done, null, null);
                 }
             }
-            if (mirrorUri == null) return;
+            if (mirrorUri == null) {
+                android.util.Log.w("UsagiPass", "mirror insert returned null (被存储隔离/权限挡住?)");
+                return;
+            }
             try (OutputStream os = cr.openOutputStream(mirrorUri, "wa")) {
                 if (os != null) os.write(data.getBytes(StandardCharsets.UTF_8));
             }

@@ -78,8 +78,12 @@ adb logcat -d -s LSPosedFramework | grep UsagiPass
 关键行：`loaded v…`（注入）、`hooks armed: N`（hook 数量）、`REWRITE [...]`（命中改写）、
 `view:` / `client:`（L2 发现的真实类）。
 
-设置页里可以打开「详细日志」（默认关）。启用的日志会同时写入：
-`下载/UsagiPassLSP/usagipass-<进程>.log`（无需 root）和微信自身的外部缓存目录。
+设置页里可以打开「详细日志」（默认关）。日志固定写到微信自身的外部缓存目录
+`Android/data/com.tencent.mm/cache/usagipass.log`；设置页里还有一个
+**「导出日志到 下载/UsagiPassLSP/」** 按钮（走 root 复制，兼容有存储隔离的机型）。
+
+部分设备（无存储隔离的）模块还会自动把日志镜像到 `下载/UsagiPassLSP/usagipass-<进程>.log`；
+MIUI/HyperOS 等做了存储隔离的设备上这一步会被系统拦住，用上面的导出按钮即可。
 
 ## 目录
 
