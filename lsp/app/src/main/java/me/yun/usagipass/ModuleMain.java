@@ -40,7 +40,7 @@ import io.github.libxposed.api.XposedModuleInterface;
 public class ModuleMain extends XposedModule {
 
     public static final String TAG = "UsagiPass";
-    public static final String VERSION = "0.7.3";
+    public static final String VERSION = "0.7.4";
     static final String TARGET_PKG = "com.tencent.mm";
     static final String PREF_NAME = "usagipass";
     /** 开发版才有设置界面与日志开关；发行版行为写死（改写常开、详细日志常关） */
@@ -68,6 +68,7 @@ public class ModuleMain extends XposedModule {
     private final Set<String> seen = new HashSet<>();
     private final Set<String> hookedClasses = new HashSet<>();
     private final Set<Integer> bridged = new HashSet<>();   // 已注入 JS 桥的 WebView（identityHashCode）
+    private final Set<String> loggedExtras = new HashSet<>();  // 已记录的 intent extra 签名
 
     /** 页面里注入的脚本：**双击**二维码 → 复制 SGWC+maid（即 SGWCMAID…）。
      *  用双击而不是长按，避免和微信自己的长按图片菜单抢手势。 */
@@ -130,6 +131,7 @@ public class ModuleMain extends XposedModule {
 
     @Override
     public void onModuleLoaded(XposedModuleInterface.ModuleLoadedParam param) {
+        LogSink.setProcessName(param.getProcessName());
         log(Log.INFO, TAG, "loaded v" + VERSION + " proc=" + param.getProcessName()
                 + " api=" + getApiVersion() + " fw=" + getFrameworkName() + "/" + getFrameworkVersion());
     }
@@ -172,6 +174,7 @@ public class ModuleMain extends XposedModule {
         n += hookWebViewClientSetter(cl);
         n += hookActivityIntent(cl);
         log(Log.INFO, TAG, "hooks armed: " + n);
+        file("armed=" + n + " dev=" + DEV);
     }
 
     /** 把某个类里所有「名字是 loadUrl 且第 1 个参数是 String」的重载都挂上 */
@@ -611,7 +614,32 @@ public class ModuleMain extends XposedModule {
             return;
         }
         if (b == null) return;
+        if (act.getClass().getSimpleName().contains("WebView")) dumpIntentExtras(act, b);
         scanBundle(it, b, where, 0);
+    }
+
+
+    /** 诊断：把 WebView 容器的 intent extras 原样记下来（去重、截断），用来定位"哪个 URL 被误伤" */
+    private void dumpIntentExtras(Activity act, Bundle b) {
+        String cn = act.getClass().getSimpleName();
+        for (String key : new ArrayList<>(b.keySet())) {
+            Object v;
+            try {
+                v = b.get(key);
+            } catch (Throwable t) {
+                continue;
+            }
+            String shown;
+            if (v == null) shown = "";
+            else if (v instanceof String) shown = brief((String) v);
+            else if (v instanceof Bundle) shown = "<Bundle>";
+            else shown = v.getClass().getSimpleName();
+            String sig = cn + "|" + key + "|" + shown;
+            synchronized (loggedExtras) {
+                if (!loggedExtras.add(sig)) continue;
+            }
+            file("EXTRA " + cn + " [" + key + "] " + shown);
+        }
     }
 
     /** 递归扫 Bundle（最多 2 层），把里面所有 http(s) 字符串按规则改写 */
@@ -675,6 +703,7 @@ public class ModuleMain extends XposedModule {
                             new Class<?>[]{Object.class, String.class},
                             new QrCopyBridge(ctx), QrCopyBridge.NAME);
                     log(Log.INFO, TAG, "qr-copy bridge on " + v.getClass().getSimpleName());
+                    file("qr-bridge " + v.getClass().getSimpleName());
                 } catch (Throwable t) {
                     log(Log.WARN, TAG, "bridge inject failed: " + t);
                 }
@@ -750,6 +779,9 @@ public class ModuleMain extends XposedModule {
             log(Log.INFO, TAG, "MATCH-DISABLED [" + from + "] " + brief(url));
             return null;
         }
+        if (UsagiRewriter.isTargetHost(url)) {
+            file("SKIP [" + from + "] " + brief(url));
+        }
         if (prefBool("verbose", false)) logSeen(url, from);
         return null;
     }
@@ -799,7 +831,7 @@ public class ModuleMain extends XposedModule {
         }
     }
 
-    /** 少量关键事件落一份文件，便于事后取证（写到微信自己的外部缓存目录） */
+    /** 关键事件落盘：微信外部缓存 + 下载目录镜像（见 LogSink） */
     private void file(String line) {
         try {
             Context ctx = appCtx;
@@ -807,17 +839,7 @@ public class ModuleMain extends XposedModule {
                 ctx = currentApp();
                 appCtx = ctx;
             }
-            if (ctx == null) return;
-            File dir = ctx.getExternalCacheDir();
-            if (dir == null) return;
-            File f = new File(dir, "usagipass.log");
-            if (f.length() > 1024 * 1024) {
-                //noinspection ResultOfMethodCallIgnored
-                f.delete();
-            }
-            try (FileOutputStream fos = new FileOutputStream(f, true)) {
-                fos.write((System.currentTimeMillis() + " " + line + "\n").getBytes("UTF-8"));
-            }
+            LogSink.line(ctx, line);
         } catch (Throwable ignored) {
         }
     }

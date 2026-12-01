@@ -42,12 +42,43 @@ public final class UsagiRewriter {
     private UsagiRewriter() {
     }
 
+    /** 诊断用：host 是否属于本模块关心的目标域名/IP（不改写，只用于记录） */
+    public static boolean isTargetHost(String url) {
+        String h = hostOf(url);
+        return h != null && (SYSALL_HOSTS.contains(h) || WAHLAP_HOSTS.contains(h));
+    }
+
+    /** 诊断用：取 host（小写、去端口/尾点/userinfo），解析失败返回 null */
+    public static String hostOf(String url) {
+        if (url == null) return null;
+        String u = url.trim();
+        int sep = u.indexOf("://");
+        if (sep < 0) return null;
+        String rest = u.substring(sep + 3);
+        int hash = rest.indexOf('#');
+        if (hash >= 0) rest = rest.substring(0, hash);
+        int slash = rest.indexOf('/');
+        String authority = slash < 0 ? rest : rest.substring(0, slash);
+        String host = authority;
+        int at = host.lastIndexOf('@');
+        if (at >= 0) host = host.substring(at + 1);
+        if (!host.startsWith("[")) {
+            int colon = host.indexOf(':');
+            if (colon > 0) host = host.substring(0, colon);
+        }
+        host = host.toLowerCase(Locale.ROOT);
+        if (host.endsWith(".")) host = host.substring(0, host.length() - 1);
+        return host.isEmpty() ? null : host;
+    }
+
     /** @return 改写后的 URL；不需要改写时返回 null */
     public static String rewrite(String url) {
         if (url == null) return null;
         String u = url.trim();
         int sep = u.indexOf("://");
         if (sep < 0) return null;
+        // 带 hash 路由的不改写：同域名下可能是同一个 HTML 的其它页面（例如"我的记录"）
+        if (u.indexOf('#') >= 0) return null;
 
         String rest = u.substring(sep + 3);
         int hash = rest.indexOf('#');
@@ -92,6 +123,9 @@ public final class UsagiRewriter {
         int end = path.indexOf(".html");
         if (start < 0 || end < 0 || end <= start) return null;
         String maid = path.substring(start + QR_PATH.length(), end);
+        // 只认二维码页：文件名以 MAID 开头（例 /qrcode/req/MAID26112017274297DE….html）。
+        // 同域名下还有别的页面（例如"我的记录"），不能一并改写。
+        if (!maid.startsWith("MAID")) return null;
 
         long seconds = parseLongSafe(getQueryParam(query, "l"), 0L);
         String[] timeDate = buildShanghaiTimeDate(seconds);
