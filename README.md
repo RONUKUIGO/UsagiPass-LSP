@@ -1,79 +1,87 @@
 # UsagiPass (LSP)
 
-一个把微信内「舞萌玩家二维码」页与微信登录回调重定向到 [UsagiPass](https://up.turou.fun) 的 LSPosed 模块。
+一个在微信内把「舞萌 DX 玩家二维码」页与微信登录回调重定向到 [UsagiPass](https://up.turou.fun) 的 LSPosed 模块。
+作用域仅 `com.tencent.mm`。
 
-作用域仅 `com.tencent.mm`。它把页面地址改在 **URL 进入网络之前**，所以不需要代理、不需要 CA 证书、
-不改 VPN/路由——对系统级代理模块零影响。
+## 功能
 
-## 它做什么
+1. **二维码页重定向** —— 微信里打开公众号的「玩家二维码」时，把 `wq.wahlap.net` / `wq.sys-all.cn` / `wq.sys-allnet.cn`
+   的 `/qrcode/req/<MAID>.html` 页面换成 UsagiPass 前端地址（携带 `maid` / `time` / `date`）。
+2. **微信登录回调重定向** —— 把 `tgk-wcaime.wahlap.com` 的 OAuth 回调
+   `/wc_auth/oauth/callback/maimai-dx` 换成 UsagiPass 的 `/wechat/callback`，供「更新查分器」使用。
+3. **双击复制登录 ID** —— 双击页面上的二维码，把 `SGWC` + `maid`（即 `SGWCMAID…`）写入剪贴板。
 
-微信里点公众号的「玩家二维码」时，官方页面是 `wq.wahlap.net/qrcode/req/<MAID>.html?...`。
-本模块在微信进程内把这条 URL 改写成 UsagiPass 的地址（携带 `maid` / `time` / `date`）：
+规则与 UsagiPass 服务端的 `server/plugins/mitmproxy.ts` 保持一致。
+
+## 原理
+
+UsagiPass 的通用接入方式，是让设备把几个 wahlap 域名交给它的服务器代理，由服务端做 MITM 并返回 302。
+这套行为在客户端等价于「把要加载的 URL 换掉」，所以本模块直接在微信进程内完成改写：
 
 ```
 https://wq.wahlap.net/qrcode/req/MAIDxxxx.html?l=1730217600
   → https://up.turou.fun/?maid=MAIDxxxx&time=02%3A00%3A26&date=2026%2F11%2F20(%E4%BA%94)
 ```
 
-同样处理微信 OAuth 回调（`tgk-wcaime.wahlap.com/wc_auth/oauth/callback/maimai-dx`），
-供 UsagiPass 的「更新查分器」使用。
-
-规则与 UsagiPass 服务端 `server/plugins/mitmproxy.ts` 逐行对齐。
-
-## 双击复制登录 ID
-
-UsagiPass 页面上的二维码内容是 `SGWC` + `maid`（即 `SGWCMAID…`）。
-模块在 `up.turou.fun` 页面注入一个 JS 桥：**双击二维码图片**即把该 ID 复制到剪贴板（并弹一条 Toast）。
-用双击而不是长按，是为了不跟微信自己的「长按图片」菜单抢手势。
-
-## 三层拦截
+实现上分三层，互相兜底：
 
 | 层 | 挂点 | 抓什么 |
 |---|---|---|
-| L1 Intent | `Activity#onCreate/onNewIntent` | intent.data + 所有 String extra（含嵌套 Bundle）里的 http 串 |
+| L1 Intent | `Activity#onCreate` / `#onNewIntent` | intent.data 与所有 String extra（含嵌套 Bundle）里的 http(s) 地址 |
 | L2 动态 View | 遍历真实 View 树 → 反查 Class/ClassLoader → 就地 hook | `loadUrl` / `onPageStarted` / `shouldOverrideUrlLoading` |
-| L3 静态类表 | `onPackageReady` 时 `Class.forName` | 三套 WebView 基类 + 微信 WebView 子类（兜底） |
+| L3 静态类表 | `onPackageReady` 时 `Class.forName` | 三套 WebView 基类与微信的 WebView 子类（兜底） |
 
-为什么需要 L2：微信本体被 Tinker 替换、WebView 由 XWeb 的独立 `DexClassLoader` 加载，
-静态 `Class.forName` 拿到的是另一份 Class 对象，静态 hook 不会触发。
+之所以需要 L2：微信主程序可能被 Tinker 热补丁替换、WebView 可能由 XWeb 的独立 `DexClassLoader` 加载，
+此时用应用类加载器 `Class.forName` 拿到的是另一份 Class 对象，挂上去的 hook 不会触发。
+L2 改为从真实 View 实例反查 Class 与 ClassLoader，再就地 hook，因此与实现细节解耦。
 
-## 下载
+二维码里放的是 `SGWC` + `maid`（见前端 `app/components/widget/qr-code.vue` 的
+`QRCode.toDataURL('SGWC' + content)`），所以「双击复制」直接拼接即可，不需要图像解码。
 
-[Releases](https://github.com/RONUKUIGO/UsagiPass-LSP/releases) → `UsagiPass-LSP-vX.Y.Z.apk`
-（发行版：无设置界面、无桌面图标、日志固定关闭）
+## 风险
+
+- 本模块修改微信内 H5 的加载地址，属于修改客户端行为；是否使用、是否用于主要账号请自行判断。
+- 使用「更新查分器」时，微信登录的 `code` 会交给 UsagiPass 服务端处理——这是对该第三方服务的选择。
+- 模块只做字符串改写：不解密流量、不安装证书、不申请任何权限、不读写其他应用数据。
+- 不保证长期有效：微信或 XWeb 内核升级可能导致失效，排查与适配方法见 [docs/ADAPT-GUIDE.md](docs/ADAPT-GUIDE.md)。
 
 ## 构建
 
-```sh
-sh build.sh              # 开发版：有设置页（仅日志开关）+ 桌面图标
-sh build.sh --release    # 发行版：无设置页、无桌面入口、无开关
-```
-
-发行版签名走外部密钥（不入库）：
+需要 JDK 17+ 与 Android SDK（`compileSdk 37`、`build-tools 37.0.0`）。
 
 ```sh
-wskeys run -- sh build.sh --release
+./build.sh                  # 开发版：带设置页（仅日志开关）与桌面图标
+./build.sh assembleRelease  # 发行版：无设置界面、无桌面入口、无开关
 ```
+
+也可以用 Android Studio 打开 `lsp/` 目录。仓库不含任何密钥；发行版请自行配置签名
+（`app/build.gradle.kts` 支持从 `USAGI_KEYSTORE` / `USAGI_STORE_PASS` / `USAGI_KEY_ALIAS` / `USAGI_KEY_PASS`
+环境变量读取，未设置则输出未签名包）。
 
 ## 安装
 
-1. 安装 APK，在 LSPosed 里启用并勾选「微信」（有多开/多用户时逐个勾）
-2. 强制停止微信，重新打开
-3. 公众号 → 舞萌|中二 → 玩家二维码
+```sh
+adb install -r app-release.apk
+```
+
+在 LSPosed 中启用本模块并勾选「微信」（有多开或多用户时逐个勾选），然后**强制停止微信并重新打开**。
 
 ## 日志
 
 ```sh
-logcat -d -s LSPosedFramework | grep UsagiPass
+adb logcat -d -s LSPosedFramework | grep UsagiPass
 ```
 
-开发版可在设置页打开「详细日志」；发行版日志固定关闭。
+关键行：`loaded v…`（注入）、`hooks armed: N`（hook 数量）、`REWRITE [...]`（命中改写）、
+`view:` / `client:`（L2 发现的真实类）。发行版日志固定关闭详细模式。
 
-## 注意
+## 目录
 
-- 本模块只改写 URL，**不解密任何流量**，不需要安装证书，不申请任何权限。
-- 二维码内容是官方 SGWCMAID，安全性等同官方；但请勿外传截图。
-- 修改客户端行为的风险自担；详见 [docs/ADAPT-GUIDE.md](docs/ADAPT-GUIDE.md)（含微信升级后的适配流程）。
+```
+lsp/                     Gradle 工程
+docs/ADAPT-GUIDE.md      微信升级后的排查与适配
+tools/                   辅助脚本（WebView 结构扫描）
+```
 
 ## 许可
 

@@ -1,132 +1,88 @@
-# 微信更新后怎么适配 · UsagiPass (LSP) 维护指南
+# 微信升级后的排查与适配
 
-> 目标：微信升级 / XWeb 内核升级 / Tinker 热补丁之后，用**最短路径**判断"哪一层断了"，并改对地方。
+本模块依赖「能在微信进程里看到 H5 的加载地址」，所以微信或 XWeb 内核升级后可能失效。
+本文只讲怎么判断、改哪里、怎么验，不依赖特定机型或环境。
 
-## 0. 先记住这张架构图（三层拦截，互相兜底）
+## 1. 三层拦截与各自的失效条件
 
-| 层 | 挂在哪 | 抓什么 | 依赖什么 | 失效条件 |
-|---|---|---|---|---|
-| **L1 Intent 层** | `android.app.Activity#onCreate` / `#onNewIntent` | `intent.data` + 所有 String extra（含嵌套 Bundle，深度≤2）里的 http(s) 串 | 只依赖 framework Activity | 几乎不会失效（微信换实现也不影响） |
-| **L2 动态 View 层** | Activity 生命周期后延迟遍历 **真实 View 树**（400/900/1800/3500/6000 ms 五轮），命中类名含 `webview` 的实例 → 反查 `Class` + `ClassLoader` → 就地 hook | `loadUrl` / `onPageStarted` / `shouldOverrideUrlLoading` / `setWebViewClient`，并顺字段挖出 `WebViewClient` 实例一起 hook | 微信的 Activity 里真的挂了 WebView 到窗口 | 页面不在当前进程 / 不用 View 承载 |
-| **L3 静态类表** | `onPackageReady` 时 `Class.forName` 后 hook | `android.webkit.WebView`、`com.tencent.xweb.WebView`、`com.tencent.xweb.pinus.sdk.WebView` + 11 个微信 WebView 子类 + 三套 `WebViewClient` | 类由 **app ClassLoader** 加载 | 类被 Tinker / XWeb 的独立 ClassLoader 加载（**本机就是这种情况**） |
+| 层 | 挂点 | 抓什么 | 主要失效条件 |
+|---|---|---|---|
+| **L1 Intent** | `android.app.Activity#onCreate` / `#onNewIntent` | `intent.data` 与所有 String extra（含嵌套 Bundle，深度 ≤2）里的 http(s) 地址 | 几乎不会失效；页面若不经 Activity 打开则无效 |
+| **L2 动态 View** | Activity 生命周期后分轮遍历真实 View 树，命中类名含 `webview` 的实例 → 反查 `Class` + `ClassLoader` → 就地 hook | `loadUrl` / `onPageStarted` / `shouldOverrideUrlLoading`，并从字段里挖出 `WebViewClient` 实例一起 hook | 页面不在当前进程；View 树里没有 WebView |
+| **L3 静态类表** | `onPackageReady` 时 `Class.forName` 后 hook | `android.webkit.WebView`、`com.tencent.xweb.WebView`、`com.tencent.xweb.pinus.sdk.WebView` 及微信的若干 WebView 子类 | 类由 Tinker / XWeb 的独立 ClassLoader 加载（`Class.forName` 拿到的是另一份 Class，hook 不触发） |
 
-**本机实测的坑（重要）**：
+因此：**L1 负责二维码页（URL 装在 Intent 里），L2 负责页面内跳转与 302（如微信登录回调）**，
+L3 只是兜底。排查时先确认这三层谁在工作。
 
-```
-微信本体  → Tinker: DelegateLastClassLoader[/data/user/0/com.tencent.mm/tinker/patch-*/dex/tinker_classN.apk]
-WebView   → DexClassLoader[/data/user/0/com.tencent.mm/app_xweb_data/xweb_1500213/apk/base.apk] → com.tencent.xweb.pinus.PSWebview
-```
+## 2. 微信升级的影响矩阵
 
-所以 **L3 静态表在本机一条都不会触发**（别被 "hook ok" 日志骗了，装上≠会调到）；
-真正干活的是 **L1（二维码页）** 和 **L2（更新查分器 / 302）**。
+| 变化 | L1 | L2 | 需要改动 |
+|---|---|---|---|
+| XWeb 内核升级 / WebView 实现换类名 | ✅ | ✅（按实例反查） | 一般不需要 |
+| 微信主版本升级 | ✅ | ✅ | 先看日志，通常不需要 |
+| Intent extra 的 key 改名 | ✅（扫所有 String extra，不看 key） | — | 不需要 |
+| 二维码页 URL 结构变化 | ❌ | ❌ | 改 `UsagiRewriter` 的路径与参数 |
+| 相关域名变化 | ❌ | ❌ | 改 `UsagiRewriter` 的 host 集合 |
+| 上游改为「原地替换页面内容」而非 302 | — | — | 本方案不再适用，需要真正的中间人代理 |
 
-## 1. 微信升级后的影响矩阵
+## 3. 排查步骤
 
-| 变化 | L1 | L2 | L3 | 要改什么 |
-|---|---|---|---|---|
-| **XWeb 内核升级**（`xweb_1500213` → 新版本号，或 `PSWebview` 改名） | ✅ 不受影响 | ✅ 自动适配（遍历真实 View） | ❌ 类名可能变 | **不用改代码** |
-| **微信主版本升级**（8.0.x → 9.x） | ✅ 只依赖 framework | ✅ 自动适配 | ❌ 类名/包名可能变 | 先跑探针看日志，通常不用改 |
-| **Intent extra key 改名**（`rawUrl` → 别的） | ✅ 因为扫**所有** String extra，不看 key | – | – | 不用改 |
-| **二维码页 URL 结构变化**（`/qrcode/req/...` → 新路径） | ❌ 规则不匹配 | ❌ | ❌ | 改 `UsagiRewriter`（见 §3），并核对官方 `server/plugins/mitmproxy.ts` |
-| **域名变化**（`wq.wahlap.net` / `wq.sys-all*.cn` / 那几个 IP） | ❌ | ❌ | ❌ | 改 `UsagiRewriter` 的 `SYSALL_HOSTS` / `WAHLAP_HOSTS` |
-| **上游改成"原地替换 HTML"而不是 302** | – | – | – | 本方案从根本上失效，只能回到真 MITM（CA + 代理） |
-| **Tinker 补丁换了路径**（`patch-xxx`） | ✅ | ✅ | ❌ | 不用改（我们只认实例不认路径） |
-
-## 2. 五步适配流程
-
-### Step 0 · 先取证（30 秒）
+### 3.1 看日志
 
 ```sh
-# 模块活着吗？在哪些进程？
-su -c 'logcat -d -s LSPosedFramework | grep UsagiPass | grep -E "loaded v|package ready|hooks armed"' | tail -20
-
-# 有没有命中？
-su -c 'logcat -d -s LSPosedFramework | grep UsagiPass | grep -E "REWRITE|MATCH-DISABLED"' | tail -20
-
-# L2 看见真实 WebView 了吗？
-su -c 'logcat -d -s LSPosedFramework | grep UsagiPass | grep -E "view:|client:|dyn hooks on"' | tail -20
+adb logcat -d -s LSPosedFramework | grep UsagiPass
 ```
 
-### Step 1 · 按症状定位是哪一层断了
+| 日志 | 含义 |
+|---|---|
+| `loaded v…` | 模块已注入该进程 |
+| `package ready: com.tencent.mm` | 作用域正确 |
+| `hooks armed: N` | 静态 hook 安装数量；变小说明某些类没了（不影响 L1/L2） |
+| `REWRITE [ … ] -> …` | 命中并改写成功 |
+| `view:` / `client:` | L2 发现了真实 WebView / WebViewClient 实例 |
+| `dyn hooks on … -> N` | L2 在某个类上装了几个 hook |
+| `hook fail …` / `qr js inject failed …` | 某个动作失败（通常不影响其余层） |
 
-| 症状 | 说明 | 去修哪层 |
+### 3.2 按症状定位
+
+| 症状 | 最可能原因 | 处理 |
 |---|---|---|
-| 二维码页正常、更新查分器不行 | L1 通了、L2 没抓到 302 | L2：看 `view:` / `client:` 是否出现 |
-| 两个都不行，但日志有 `view:` | 匹配规则不对（域名/路径变了） | 改 `UsagiRewriter` |
-| 两个都不行，日志**没有** `view:` | L2 探针没跑到（Activity 结构变了 / 页面在别的进程） | 先把探针扩展到更多 Activity 或改用别的锚点 |
-| 日志完全没有 `loaded v` / `hooks armed` | LSPosed 作用域掉了（微信升级后包名/用户变了？） | LSPosed 里重新勾微信（含分身 999） |
-| `hooks armed` 数字变小 | 静态类表里有些类没了 | 不用管（L1/L2 仍在），或按 §3 更新类表 |
+| 二维码页正常，更新查分器不变 | L2 没抓到 302 | 看 `view:` / `client:` 是否出现 |
+| 两个都不生效，但有 `view:` | 匹配规则不对（域名/路径变了） | 改 `UsagiRewriter` |
+| 两个都不生效，且没有 `view:` | L2 的探针没跑到（容器结构变了） | 调整 `walk()` 的过滤条件或探针触发点 |
+| 没有任何 `loaded` / `hooks armed` | 模块未启用或作用域未勾选 | LSPosed 里重新勾选微信（多开/多用户逐个勾） |
+| 双击复制无反应 | 页面 JS 桥未注入成功 | 看 `qr-copy bridge on …`；失败则改用 `console.log` 通道 |
 
-### Step 2 · 静态扫描（拿事实，不猜）
+### 3.3 静态扫描（拿事实，不猜类名）
 
 ```sh
-python3 /storage/emulated/0/Tools/LSPilot/scripts/wechat-webview-scan.py \
-  "$(su -c 'pm path com.tencent.mm' | sed 's/package://')" --strings
+python3 tools/wechat-webview-scan.py /path/to/wechat/base.apk --strings
 ```
 
-输出五段：WebView 继承树 / 覆写 `loadUrl` 的子类 / 导航回调 / H5 容器 Activity / 关键字符串是否还在。
-基线报告在 `refs/wechat-8.0.80-webview-scan.txt`，升级后对比一下就知道哪块变了。
+输出五段：WebView 继承树、覆写 `loadUrl` 的子类、页面导航回调、H5 容器 Activity、关键字符串是否还在。
 
-> `qrcode/req`、`wahlap` 在 dex 里**本来就找不到**（URL 由服务端下发），所以那几行显示"未找到"是正常的，
-> 不要据此判断功能坏了。真正要看的是 `rawUrl` / `shortUrl` / `xweb_` 这些还在不在。
+> 注意：`qrcode/req`、`wahlap` 这些 URL 片段在 dex 里本来就搜不到（由服务端下发），
+> 显示"未找到"是正常的；真正要看的是 `rawUrl`、`shortUrl`、`xweb_` 这类字符串还在不在。
 
-### Step 3 · 改代码（只有这三处可能需要动）
+## 4. 通常只需要改这几处
 
-| 文件 | 改什么 | 触发条件 |
+| 文件 | 常量/位置 | 什么时候改 |
 |---|---|---|
-| `UsagiRewriter.java` | `SYSALL_HOSTS` / `WAHLAP_HOSTS`（域名、IP）、`QR_PATH`（`/qrcode/req/`）、`OAUTH_PATH`（`/wc_auth/oauth/callback/maimai-dx`）、目标参数名（`maid`/`time`/`date`、`r`/`t`/`code`/`state`） | 官方 MITM 逻辑或 URL 结构变了 |
-| `ModuleMain.java` → `WEBVIEW_CLASSES` | 补/删微信 WebView 子类 | 只在想让 L3 也覆盖时才需要（L1/L2 通常够） |
-| `ModuleMain.java` → `walk()` 过滤条件 | 现在只认类名含 `webview` 的实例 | L2 连 `view:` 都不打时，放宽/换个锚点 |
+| `UsagiRewriter.java` | `SYSALL_HOSTS`、`WAHLAP_HOSTS`、`QR_PATH`、`OAUTH_PATH`、输出参数名 | 域名或 URL 结构变化 |
+| `ModuleMain.java` | `WEBVIEW_CLASSES` | 想让 L3 也覆盖新类（L1/L2 通常够用） |
+| `ModuleMain.java` | `walk()` 里的类名过滤 | L2 连 `view:` 都不打时 |
+| `ModuleMain.java` | `QR_JS` 里的 `maid` 读取方式 | 页面参数结构变化 |
 
-改之前一定先看官方源码：`https://github.com/TrueRou/UsagiPass` 的 `server/plugins/mitmproxy.ts`，
-重定向参数名与时间格式以它为准（本模块逐行对齐过）。
+改之前先对照上游 UsagiPass 的实现（`server/plugins/mitmproxy.ts`），参数名与时间格式以它为准。
 
-### Step 4 · 构建 + 安装 + 验证
+## 5. 验证清单
 
-```sh
-sh /storage/emulated/0/Tools/LSPilot/projects/usagipass/build.sh        # 产物进 outputs/apk/
-su -c 'cp /storage/emulated/0/Tools/LSPilot/outputs/apk/usagipass-vN.apk /data/local/tmp/ws/out/ && \
-       pm install -r /data/local/tmp/ws/out/usagipass-vN.apk && rm -f /data/local/tmp/ws/out/usagipass-vN.apk'
-```
-> 注意：`pm install` **读不了 FUSE 路径**（`/storage/emulated/0/...` 会被 system_server 拒），必须先拷到 `/data/local/tmp`。
+1. 公众号 → 玩家二维码：正常打开且是自定义 DXPASS，日志有 `REWRITE`
+2. 卡片左下角「更新查分器」：能完成更新，日志有 `REWRITE`（来源应为 `onPageStarted` 或 `loadUrl`）
+3. 双击二维码：Toast「已复制登录ID」，粘贴得到 `SGWC…`
+4. 随便打开一个普通网页：内容正常，日志无 `REWRITE`
+5. 以上四项中任一项失败，按 §3.2 定位
 
-装完**强制停止微信再打开**（模块在进程启动时注入），然后：
+## 6. 回滚
 
-1. 公众号 → 舞梦|中二 → 玩家二维码 → 期望日志 `REWRITE [onCreate:…MMWebViewUI [rawUrl]]`
-2. 卡片左下角小火箭 → 更新查分器 → 期望日志 `REWRITE [dyn:…#onPageStarted]` 或 `#loadUrl`
-3. 随手打开一个普通网页（如 `https://example.com`）确认**没被误改**（日志无 REWRITE）
-4. 确认 NetProxy 仍在 `ebpf` 后端正常跑（模块与它零交互，但顺手看一眼）
-
-### Step 5 · 收尾
-
-- 版本号 +1（`app/build.gradle.kts` 的 `versionCode`/`versionName` 与 `ModuleMain.VERSION`）
-- `MANIFEST.md` 追加一节（日期 / 改了什么 / 实测证据）
-- 关掉 verbose（模块设置页），需要排障时再开
-
-## 3. 排障小抄
-
-```sh
-# 只在微信进程内看模块日志
-su -c 'logcat -d -s LSPosedFramework | grep "com.tencent.mm" | grep UsagiPass'
-
-# 命中落盘的记录（只记改写，1 MB 滚动）
-su -c 'tail -20 /storage/emulated/0/Android/data/com.tencent.mm/cache/usagipass.log'
-
-# 网络侧：这次到底有没有直连 wahlap（正常应只有 turou.fun）
-tail -c 2000000 /data/adb/modules/netproxy/logs/sing-box.log | grep -aiE "wahlap|sys-all|turou" | tail
-```
-
-| 现象 | 最可能原因 | 处理 |
-|---|---|---|
-| 页面能开但二维码不是你自定义的 | 改写没触发，走的是官方页面 | 看是否有 `REWRITE`；没有→按 Step 1 定位 |
-| 显示"无法打开"且日志无 REWRITE | URL 直接连了 wahlap（没被拦） | L2 没抓到 302 → 看 `view:`/`client:` 日志 |
-| 改写后页面白屏 | 目标 URL 参数不对（时间/编码） | 用 `UsagiRewriter` 的单测脚本核对输出 |
-| 微信变卡 | 一般不是本模块（每页 <0.1 ms）；先看 verbose 是否开着 | 关闭 verbose |
-| LSPosed 里勾了但没注入 | 微信有分身/多用户 | user 0 和 999 都要勾 |
-
-## 4. 回滚
-
-```sh
-su -c 'pm uninstall me.yun.usagipass'      # 彻底移除，微信立即恢复原样
-```
-模块只做 Java 层 URL 字符串替换，卸载即复原，**没有残留网络配置、没有 CA、没有路由改动**。
+卸载模块即可，不留任何系统级改动（未改网络配置、未安装证书、未申请权限）。

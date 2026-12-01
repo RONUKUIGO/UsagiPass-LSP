@@ -2,11 +2,11 @@ plugins {
     id("com.android.application")
 }
 
-// 签名口令只从环境变量读（见工作区 docs/KEYSTORE.md，用 wskeys run 注入）
-val envKeystore = System.getenv("B50_KEYSTORE")
-val envStorePass = System.getenv("B50_STORE_PASS")
-val envKeyAlias = System.getenv("B50_ALIAS") ?: "KeySigned_By_Rinkyu"
-val envKeyPass = System.getenv("B50_KEY_PASS")
+// 发行版签名：口令只从环境变量读，不落盘。没设变量就产出未签名包。
+val envKeystore = System.getenv("USAGI_KEYSTORE")
+val envStorePass = System.getenv("USAGI_STORE_PASS")
+val envKeyAlias = System.getenv("USAGI_KEY_ALIAS")
+val envKeyPass = System.getenv("USAGI_KEY_PASS")
 
 android {
     namespace = "me.yun.usagipass"
