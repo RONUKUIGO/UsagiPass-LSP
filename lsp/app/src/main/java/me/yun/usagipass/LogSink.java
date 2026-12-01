@@ -24,6 +24,7 @@ final class LogSink {
     private static final StringBuilder BUF = new StringBuilder();
     private static Uri mirrorUri;
     private static long lastFlush;
+    private static long lastFailNote;
     private static String mirrorName;
     private static String procName = "app";
 
@@ -92,7 +93,14 @@ final class LogSink {
                 v.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
                 v.put(MediaStore.MediaColumns.RELATIVE_PATH,
                         Environment.DIRECTORY_DOWNLOADS + "/UsagiPassLSP");
-                mirrorUri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                mirrorUri = cr.insert(
+                        MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), v);
+                if (mirrorUri != null) {
+                    ContentValues done = new ContentValues();
+                    done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                    cr.update(mirrorUri, done, null, null);
+                }
             }
             if (mirrorUri == null) return;
             try (OutputStream os = cr.openOutputStream(mirrorUri, "wa")) {
@@ -100,6 +108,19 @@ final class LogSink {
             }
         } catch (Throwable t) {
             mirrorUri = null;   // 下次重试创建
+            noteFail(t);
+        }
+    }
+
+    /** 镜像失败时，把原因写进内部日志（每 60s 最多一条），便于定位 */
+    private static void noteFail(Throwable t) {
+        long now = System.currentTimeMillis();
+        if (now - lastFailNote < 60000) return;
+        lastFailNote = now;
+        try {
+            String dir = System.getProperty("java.io.tmpdir");
+            android.util.Log.w("UsagiPass", "mirror fail: " + t);
+        } catch (Throwable ignored) {
         }
     }
 

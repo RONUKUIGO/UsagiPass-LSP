@@ -40,7 +40,7 @@ import io.github.libxposed.api.XposedModuleInterface;
 public class ModuleMain extends XposedModule {
 
     public static final String TAG = "UsagiPass";
-    public static final String VERSION = "0.8.1";
+    public static final String VERSION = "0.8.2";
     static final String TARGET_PKG = "com.tencent.mm";
     static final String PREF_NAME = "usagipass";
     /** 日志开关来自设置页（LSPosed 模块入口打开）；默认关 */
