@@ -40,7 +40,7 @@ import io.github.libxposed.api.XposedModuleInterface;
 public class ModuleMain extends XposedModule {
 
     public static final String TAG = "UsagiPass";
-    public static final String VERSION = "0.8.0";
+    public static final String VERSION = "0.8.1";
     static final String TARGET_PKG = "com.tencent.mm";
     static final String PREF_NAME = "usagipass";
     /** 日志开关来自设置页（LSPosed 模块入口打开）；默认关 */
@@ -69,6 +69,10 @@ public class ModuleMain extends XposedModule {
     private final Set<String> hookedClasses = new HashSet<>();
     private final Set<Integer> bridged = new HashSet<>();   // 已注入 JS 桥的 WebView（identityHashCode）
     private final Set<String> loggedExtras = new HashSet<>();  // 已记录的 intent extra 签名
+    /** 最近一次加载 UsagiPass 页面的时间（ms） */
+    private volatile long lastUsagiAt = 0L;
+    /** 最近一次"公众号菜单"发起的 OAuth 授权页时间（ms）：这类流程的回调不属于 UsagiPass */
+    private volatile long lastOfficialAuthAt = 0L;
 
     /** 页面里注入的脚本：**双击**二维码 → 复制 SGWC+maid（即 SGWCMAID…）。
      *  用双击而不是长按，避免和微信自己的长按图片菜单抢手势。 */
@@ -614,9 +618,26 @@ public class ModuleMain extends XposedModule {
         }
         if (b == null) return;
         if (act.getClass().getSimpleName().contains("WebView")) dumpIntentExtras(act, b);
+        noteAuthorizeIntent(b);
         scanBundle(it, b, where, 0);
     }
 
+
+    /** 记录 OAuth 授权页是**谁**打开的：公众号菜单（custom_menu）发起的回调不能改写 */
+    private void noteAuthorizeIntent(Bundle b) {
+        try {
+            String url = b.getString("rawUrl");
+            if (url == null || !url.contains("/wc_auth/oauth/authorize/maimai-dx")) return;
+            String pub = b.getString("KPublisherId");
+            if (pub == null) pub = b.getString("prePublishId");
+            String who = pub == null ? "unknown" : pub;
+            file("AUTH-INTENT publisher=" + who);
+            if ("custom_menu".equals(pub)) {
+                lastOfficialAuthAt = System.currentTimeMillis();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
 
     /** 诊断：把 WebView 容器的 intent extras 原样记下来（去重、截断），用来定位"哪个 URL 被误伤" */
     private void dumpIntentExtras(Activity act, Bundle b) {
@@ -770,6 +791,15 @@ public class ModuleMain extends XposedModule {
             return null;
         }
         if (hit != null) {
+            boolean callback = url.contains("/wc_auth/oauth/callback/maimai-dx");
+            boolean qrPage = url.contains("/qrcode/req/");
+            if (callback && lastOfficialAuthAt > lastUsagiAt) {
+                // 公众号菜单（如「我的记录」）走的也是同一套 OAuth，回调不能抢
+                log(Log.INFO, TAG, "SKIP-CALLBACK(official) [" + from + "] " + brief(url));
+                file("SKIP-CALLBACK(official) " + brief(url));
+                return null;
+            }
+            if (qrPage) lastUsagiAt = System.currentTimeMillis();
             log(Log.INFO, TAG, "REWRITE [" + from + "] -> " + hit + "   (from " + brief(url) + ")");
             file("REWRITE " + from + " " + brief(url) + " -> " + hit);
             return hit;
