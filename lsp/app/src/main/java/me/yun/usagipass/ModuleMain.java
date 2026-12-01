@@ -31,7 +31,7 @@ import io.github.libxposed.api.XposedModuleInterface;
  * 只做一件事：在微信把舞萌二维码页 / 微信 OAuth 回调页交给 WebView（或装进 Intent）之前，
  * 把地址改写成 UsagiPass 前端（规则见 UsagiRewriter，逐行对齐其 server/plugins/mitmproxy.ts）。
  *
- * 不产生任何代理/VPN/路由改动，对内核级代理模块零影响。
+ * 只改写字符串，不改变网络设置。
  *
  * v0.2.0 变更：微信的 H5 容器自己的 {@code com.tencent.mm.ui.widget.MMWebView} 覆写了
  * {@code loadUrl(String)}，不会走 {@code com.tencent.xweb.WebView} 的实现，所以只 hook 基类抓不到。
@@ -40,7 +40,7 @@ import io.github.libxposed.api.XposedModuleInterface;
 public class ModuleMain extends XposedModule {
 
     public static final String TAG = "UsagiPass";
-    public static final String VERSION = "0.7.2";
+    public static final String VERSION = "0.7.3";
     static final String TARGET_PKG = "com.tencent.mm";
     static final String PREF_NAME = "usagipass";
     /** 开发版才有设置界面与日志开关；发行版行为写死（改写常开、详细日志常关） */

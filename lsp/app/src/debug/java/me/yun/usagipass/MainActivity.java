@@ -33,8 +33,8 @@ public class MainActivity extends Activity {
 
         root.addView(title("UsagiPass (LSP)  v" + ModuleMain.VERSION));
         root.addView(body("作用域：com.tencent.mm（微信，含多开/多用户）\n"
-                + "功能：把微信里舞萌二维码页 / 微信 OAuth 回调页的 URL 改写到 up.turou.fun\n"
-                + "不改网络栈：无 VPN、无代理、无 CA 依赖，对内核级代理模块零影响。"));
+                + "功能：把微信里舞萌二维码页 / 微信 OAuth 回调页的 URL 改写为 UsagiPass 前端地址\n"
+                + "不改网络设置：不建 VPN、不设系统代理、不安装证书。"));
 
         root.addView(sw("enable", "启用 URL 改写", true));
         root.addView(sw("verbose", "详细日志（记录所有经过的 URL，排障用）", false));
