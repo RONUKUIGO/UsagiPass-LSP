@@ -69,6 +69,17 @@ adb install -r app-release.apk
 
 在 LSPosed 中启用本模块并勾选「微信」（有多开或多用户时逐个勾选），然后**强制停止微信并重新打开**。
 
+## 设置页
+
+设置页按 Material 3 规范实现（颜色角色 / 排版层级 / 形状 / 4dp 栅格），
+数值取自 `md.sys.color.*`、`md.sys.typescale.*`、`md.sys.shape.corner.*`、`md.sys.measurement.space*`：
+
+- 页面背景 `surface`、卡片 `surface-container`（圆角 12dp）、页面边距 16dp
+- 标题 `title-large`(22sp/500)，分区标题 `title-small`(14sp/700)，正文 `body-large`/`body-medium`
+- 开关与按钮为自绘 MD3 控件（轨道 52×32dp、填充按钮 40dp 高、全圆角），支持浅色/深色
+
+![设置页](docs/settings-page.png)
+
 ## 日志
 
 ```sh
