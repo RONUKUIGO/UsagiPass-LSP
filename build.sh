@@ -1,11 +1,9 @@
 #!/usr/bin/env sh
-# 通用构建脚本：需要 JDK 17+ 与 Android SDK（compileSdk 37 / build-tools 37.0.0）
-#   ./build.sh                 开发版（带设置页：仅日志开关）
-#   ./build.sh assembleRelease 发行版（无设置界面、无桌面图标、无开关）
-set -e
+# sh build.sh [assembleDebug | assembleRelease | :app:testDebugUnitTest :app:lintDebug]
+set -eu
 cd "$(dirname "$0")/lsp"
-TASK=${1:-assembleDebug}
-if [ -x ./gradlew ]; then
-    exec ./gradlew "$TASK"
+if [ "$#" -eq 0 ]; then
+    set -- assembleDebug
 fi
-exec gradle "$TASK"
+# 共享存储不保留可执行位，直接通过 sh 调用仓库锁定的 Wrapper。
+exec sh ./gradlew "$@"

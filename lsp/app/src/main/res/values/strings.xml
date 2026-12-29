@@ -1,0 +1,7 @@
+<resources>
+    <string name="diagnostics_unavailable">框架未连接，无法读取设置</string>
+    <string name="diagnostics_summary">仅记录时间和事件类型，不保存网址或登录 ID</string>
+    <string name="diagnostics_read_failed">读取失败，请检查框架连接</string>
+    <string name="diagnostics_write_failed">保存失败，请重新连接框架</string>
+    <string name="debug_scope_notice">这是独立测试版。请勿与正式版同时启用微信作用域。</string>
+</resources>

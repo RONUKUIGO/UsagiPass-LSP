@@ -1,25 +1,36 @@
 package me.yun.usagipass;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.IOException;
+import java.io.OutputStream;
+
+import io.github.libxposed.service.XposedService;
+
 /**
  * 模块设置页（Material 3）。
  * 只在 LSPosed 模块入口里打开，桌面不显示图标。
- * 内容：详细日志开关 + 日志导出；数值全部取自 knowledge/material3-docs 的 md.sys.* token。
+ * 内容：诊断日志开关与手动导出。
  */
 public class MainActivity extends Activity {
 
-    static final String PREF_NAME = "usagipass";
+    private static final int SAVE_LOG = 17;
+    private final Runnable onServiceChange = this::refresh;
+    private Md3Switch diagnostics;
+    private TextView status;
+    private TextView export;
+    private byte[] pending;
+    private int revision;
 
     private SharedPreferences sp;
     private Md3 md3;
@@ -27,17 +38,17 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        sp = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
         md3 = new Md3(this);
         // 状态栏跟随 MD3 surface 角色
         getWindow().setStatusBarColor(md3.surface);
         getWindow().setNavigationBarColor(md3.surface);
-        int flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-        if (!md3.isDark()) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        int flags = md3.isDark() ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
         getWindow().getDecorView().setSystemUiVisibility(flags);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setFitsSystemWindows(true);
         scroll.setBackgroundColor(md3.surface);
 
         LinearLayout root = new LinearLayout(this);
@@ -46,31 +57,36 @@ public class MainActivity extends Activity {
         root.setPadding(pad, Md3.dpi(this, 24), pad, Md3.dpi(this, 32));
 
         // ---- 头部：title-large ----
-        TextView title = text("UsagiPass", "title-large", md3.onSurface);
+        TextView title = text(BuildConfig.DEBUG ? "UsagiPass · Debug" : "UsagiPass", "title-large", md3.onSurface);
         root.addView(title);
 
-        TextView sub = text("LSP 模块 · v" + ModuleMain.VERSION + " · 作用域 com.tencent.mm",
+        TextView sub = text("LSP 模块 · v" + BuildConfig.VERSION_NAME + " · 作用域 com.tencent.mm",
                 "body-medium", md3.onSurfaceVariant);
         sub.setPadding(0, Md3.dpi(this, 4), 0, 0);
         root.addView(sub);
+        if (BuildConfig.DEBUG) {
+            TextView warning = text(getString(R.string.debug_scope_notice), "body-medium", md3.error);
+            warning.setPadding(0, Md3.dpi(this, 12), 0, 0);
+            root.addView(warning);
+        }
 
         // ---- 通用 ----
         root.addView(sectionHeader("通用"));
         LinearLayout card = card();
-        card.addView(switchRow("详细日志", "记录所有经过的 URL，仅排障时打开", "verbose"));
+        card.addView(switchRow("诊断日志"));
         root.addView(card);
 
         // ---- 诊断 ----
         root.addView(sectionHeader("诊断"));
         LinearLayout infoCard = card();
-        infoCard.addView(infoRow("日志文件", "Android/data/com.tencent.mm/cache/usagipass.log"));
+        infoCard.addView(infoRow("日志文件", "微信外部缓存中的 " + DiagnosticEvent.FILE));
         infoCard.addView(divider());
-        infoCard.addView(infoRow("导出目录", "下载/UsagiPassLSP/"));
+        infoCard.addView(infoRow("保存位置", "导出时通过系统文件选择器指定"));
         root.addView(infoCard);
 
         // MD3 Filled Button（自绘，避开系统 Button 的 backgroundTint 干扰）
-        TextView export = new TextView(this);
-        export.setText("导出日志到下载目录");
+        export = new TextView(this);
+        export.setText("导出诊断日志");
         md3.applyType(export, "label-large");
         export.setTextColor(md3.onPrimary);
         export.setGravity(Gravity.CENTER);
@@ -79,13 +95,13 @@ public class MainActivity extends Activity {
         export.setClickable(true);
         export.setFocusable(true);
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, Md3.dpi(this, 40));
+                ViewGroup.LayoutParams.WRAP_CONTENT, Md3.dpi(this, 48));
         blp.topMargin = Md3.dpi(this, 16);
         export.setLayoutParams(blp);
         export.setOnClickListener(v -> exportLog());
         root.addView(export);
 
-        TextView foot = text("设置页从 LSPosed 模块列表打开；改动即时生效，无需重启微信。",
+        TextView foot = text("导出需要 root 读取微信缓存。只导出新版事件记录，不读取旧版日志。",
                 "body-small", md3.onSurfaceVariant);
         foot.setPadding(0, Md3.dpi(this, 24), 0, 0);
         root.addView(foot);
@@ -118,7 +134,7 @@ public class MainActivity extends Activity {
     }
 
     /** 两行列表项 + 尾部 Switch（M3 list item，最小高度 72dp） */
-    private View switchRow(String title, String supporting, String key) {
+    private View switchRow(String title) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -131,19 +147,20 @@ public class MainActivity extends Activity {
         texts.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         texts.addView(text(title, "body-large", md3.onSurface));
-        TextView s = text(supporting, "body-medium", md3.onSurfaceVariant);
-        s.setPadding(0, Md3.dpi(this, 2), 0, 0);
-        texts.addView(s);
+        status = text("正在连接框架…", "body-medium", md3.onSurfaceVariant);
+        status.setPadding(0, Md3.dpi(this, 2), 0, 0);
+        texts.addView(status);
         row.addView(texts);
 
-        Md3Switch sw = new Md3Switch(this);
-        sw.setChecked(sp.getBoolean(key, false), false);
-        sw.setOnCheckedChangeListener((v, checked) -> sp.edit().putBoolean(key, checked).apply());
+        diagnostics = new Md3Switch(this);
+        diagnostics.setContentDescription(title);
+        diagnostics.setEnabled(false);
+        diagnostics.setOnCheckedChangeListener((v, checked) -> update(checked));
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 Md3.dpi(this, 52), Md3.dpi(this, 48));
         slp.leftMargin = Md3.dpi(this, 16);
-        sw.setLayoutParams(slp);
-        row.addView(sw);
+        diagnostics.setLayoutParams(slp);
+        row.addView(diagnostics);
         return row;
     }
 
@@ -179,25 +196,120 @@ public class MainActivity extends Activity {
         return v;
     }
 
-    // ------------------------------------------------------------------ 导出
+    @Override protected void onStart() {
+        super.onStart();
+        ((SettingsApp) getApplication()).observe(onServiceChange);
+    }
 
-    /** 把微信里的日志复制到 下载/UsagiPassLSP/（走 root，兼容厂商存储隔离） */
-    private void exportLog() {
-        new Thread(() -> {
-            String msg;
+    @Override protected void onStop() {
+        ((SettingsApp) getApplication()).unobserve(onServiceChange);
+        revision++;
+        super.onStop();
+    }
+
+    private void refresh() {
+        int request = ++revision;
+        XposedService service = ((SettingsApp) getApplication()).service();
+        diagnostics.setEnabled(false);
+        diagnostics.setChecked(false);
+        sp = null;
+        status.setText(R.string.diagnostics_unavailable);
+        if (service == null) return;
+        SettingsApp.PREFERENCES.execute(() -> {
             try {
-                String cmd = "mkdir -p /storage/emulated/0/Download/UsagiPassLSP; "
-                        + "cp -f /storage/emulated/0/Android/data/com.tencent.mm/cache/usagipass.log "
-                        + "/storage/emulated/0/Download/UsagiPassLSP/usagipass.log; "
-                        + "chmod 644 /storage/emulated/0/Download/UsagiPassLSP/usagipass.log";
-                Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
-                int code = p.waitFor();
-                msg = code == 0 ? "已导出到 下载/UsagiPassLSP/usagipass.log" : "导出失败（exit=" + code + "）";
-            } catch (Throwable t) {
-                msg = "导出失败：" + t.getMessage();
+                SharedPreferences prefs = service.getRemotePreferences(DiagnosticEvent.GROUP);
+                boolean value = prefs.getBoolean(DiagnosticEvent.ENABLED, false);
+                runOnUiThread(() -> {
+                    if (request != revision) return;
+                    sp = prefs;
+                    diagnostics.setChecked(value);
+                    diagnostics.setEnabled(true);
+                    status.setText(R.string.diagnostics_summary);
+                });
+            } catch (RuntimeException e) {
+                runOnUiThread(() -> {
+                    if (request == revision) status.setText(R.string.diagnostics_read_failed);
+                });
             }
-            final String m = msg;
-            runOnUiThread(() -> Toast.makeText(this, m, Toast.LENGTH_LONG).show());
-        }).start();
+        });
+    }
+
+    private void update(boolean value) {
+        SharedPreferences prefs = sp;
+        int request = ++revision;
+        diagnostics.setEnabled(false);
+        SettingsApp.PREFERENCES.execute(() -> {
+            boolean success;
+            try {
+                success = prefs.edit().putBoolean(DiagnosticEvent.ENABLED, value).commit();
+            } catch (RuntimeException e) {
+                success = false;
+            }
+            boolean saved = success;
+            runOnUiThread(() -> {
+                if (request != revision) return;
+                if (!saved) {
+                    diagnostics.setChecked(!value);
+                    status.setText(R.string.diagnostics_write_failed);
+                    return;
+                }
+                diagnostics.setEnabled(true);
+            });
+        });
+    }
+
+    private void exportLog() {
+        export.setEnabled(false);
+        new Thread(() -> {
+            try {
+                byte[] data = DiagnosticExport.readEvents();
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    pending = data;
+                    try {
+                        startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                                .addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain")
+                                .putExtra(Intent.EXTRA_TITLE, DiagnosticEvent.FILE), SAVE_LOG);
+                    } catch (RuntimeException error) {
+                        finishExport("无法打开系统文件选择器");
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> finishExport("未读取到有效日志，请检查诊断开关和 root 授权"));
+            }
+        }, "UsagiExport").start();
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != SAVE_LOG) return;
+        if (result != RESULT_OK) {
+            finishExport(null);
+            return;
+        }
+        byte[] bytes = pending;
+        pending = null;
+        if (bytes == null || data == null || data.getData() == null
+                || !"content".equals(data.getData().getScheme())) {
+            finishExport("导出已中断，请重试");
+            return;
+        }
+        new Thread(() -> {
+            try (OutputStream stream = getContentResolver().openOutputStream(data.getData(), "wt")) {
+                if (stream == null) throw new IOException();
+                stream.write(bytes);
+            } catch (IOException | RuntimeException error) {
+                runOnUiThread(() -> finishExport("文件写入失败"));
+                return;
+            }
+            runOnUiThread(() -> finishExport("诊断日志已导出"));
+        }, "UsagiExportWrite").start();
+    }
+
+    private void finishExport(String message) {
+        pending = null;
+        if (isFinishing() || isDestroyed()) return;
+        export.setEnabled(true);
+        if (message != null) Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
 }

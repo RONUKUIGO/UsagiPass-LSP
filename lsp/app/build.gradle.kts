@@ -2,12 +2,6 @@ plugins {
     id("com.android.application")
 }
 
-// 发行版签名：口令只从环境变量读，不落盘。没设变量就产出未签名包。
-val envKeystore = System.getenv("USAGI_KEYSTORE")
-val envStorePass = System.getenv("USAGI_STORE_PASS")
-val envKeyAlias = System.getenv("USAGI_KEY_ALIAS")
-val envKeyPass = System.getenv("USAGI_KEY_PASS")
-
 android {
     namespace = "me.yun.usagipass"
     compileSdk = 37
@@ -17,8 +11,8 @@ android {
         applicationId = "me.yun.usagipass"
         minSdk = 26
         targetSdk = 36
-        versionCode = 16
-        versionName = "0.8.4"
+        versionCode = 18
+        versionName = "0.9.0"
         manifestPlaceholders["appLabel"] = "UsagiPass (LSP)"
     }
 
@@ -26,29 +20,24 @@ android {
         buildConfig = true
     }
 
-    signingConfigs {
-        if (envKeystore != null && envStorePass != null && envKeyPass != null) {
-            create("release") {
-                storeFile = file(envKeystore)
-                storePassword = envStorePass
-                keyAlias = envKeyAlias
-                keyPassword = envKeyPass
-            }
-        }
-    }
-
     buildTypes {
+        getByName("debug") {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+            manifestPlaceholders["appLabel"] = "UsagiPass (Debug)"
+        }
         getByName("release") {
-            // 发行版：无设置界面、无桌面入口、无开关，全部行为写死
+            // 只交付未签名 Release。维护者在构建环境之外用项目专用密钥签名。
+            isDebuggable = false
+            signingConfig = null
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = signingConfigs.findByName("release")
         }
     }
 
     lint {
-        checkReleaseBuilds = false
-        abortOnError = false
+        checkReleaseBuilds = true
+        abortOnError = true
     }
 
     packaging {
@@ -72,5 +61,7 @@ configurations.configureEach {
     }
 }
 dependencies {
+    implementation("io.github.libxposed:service:102.0.0")
+    testImplementation("junit:junit:4.13.2")
     compileOnly("io.github.libxposed:api:102.0.0") { isTransitive = false }
 }
